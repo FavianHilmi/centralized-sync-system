@@ -1,0 +1,118 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// DB LOKAL RS (satu DB per RS). Terpisah dari central_sync_db.
+
+model LocalSyncInbox {
+  id               Int       @id @default(autoincrement())
+  uuid             String    @unique @db.VarChar(36)
+  batchCode        String    @unique @map("batch_code") @db.VarChar(100) // idempotency key
+  jobUuid          String    @map("job_uuid") @db.VarChar(36)             // sync_jobs.uuid di central
+  versionTag       String    @map("version_tag") @db.VarChar(50)
+  payloadJson      Json      @map("payload_json")
+  status           String    @default("PENDING") @db.VarChar(20)          // PENDING / PROCESSING / SUCCESS / FAILED
+  retryCount       Int       @default(0) @map("retry_count")
+  errorMessage     String?   @map("error_message") @db.Text
+  resultHttpStatus Int?      @map("result_http_status")                   // BARU: status yang dilaporkan ke central
+  callbackSentAt   DateTime? @map("callback_sent_at")                     // BARU: null = callback belum terkirim
+  createdAt        DateTime  @default(now()) @map("created_at")
+  processedAt      DateTime? @map("processed_at")
+
+  backups LocalMenuBackup[]
+
+  @@index([status, createdAt])
+  @@map("local_sync_inbox")
+}
+
+model LocalMenuBackup {
+  id                     Int      @id @default(autoincrement())
+  batchCode              String   @map("batch_code") @db.VarChar(100)
+  snapshotMenuJson       Json     @map("snapshot_menu_json")
+  snapshotPermissionJson Json     @map("snapshot_permission_json")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  inbox LocalSyncInbox @relation(fields: [batchCode], references: [batchCode])
+
+  @@map("local_menu_backups")
+}
+
+model LocalAppliedPreset {
+  id            Int      @id @default(1)
+  presetVersion String   @map("preset_version") @db.VarChar(50)
+  batchCode     String   @map("batch_code") @db.VarChar(100)
+  appliedAt     DateTime @default(now()) @map("applied_at")
+
+  @@map("local_applied_presets")
+}
+
+model LocalMasterMenu {
+  id           Int      @id // sama persis dengan master_menus.id di central (tanpa autoincrement)
+  uuid         String   @unique @db.VarChar(36)
+  menuCode     String   @unique @map("menu_code") @db.VarChar(50)
+  name         String   @db.VarChar(150)
+  path         String?  @db.VarChar(150)
+  parentCode   String?  @map("parent_code") @db.VarChar(50)
+  orderIndex   Int      @default(0) @map("order_index")
+  versionPatch String   @default("v1.0.0") @map("version_patch") @db.VarChar(20)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  parent      LocalMasterMenu?      @relation("MenuTree", fields: [parentCode], references: [menuCode])
+  children    LocalMasterMenu[]     @relation("MenuTree")
+  permissions LocalRolePermission[]
+
+  @@map("local_master_menus")
+}
+
+model LocalRole {
+  id          Int      @id @default(autoincrement())
+  roleName    String   @unique @map("role_name") @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  permissions LocalRolePermission[]
+
+  @@map("local_roles")
+}
+
+model LocalRolePermission {
+  id        Int      @id @default(autoincrement())
+  roleId    Int      @map("role_id")
+  menuId    Int      @map("menu_id")
+  canView   Boolean  @default(true) @map("can_view")
+  canCreate Boolean  @default(false) @map("can_create")
+  canEdit   Boolean  @default(false) @map("can_edit")
+  canDelete Boolean  @default(false) @map("can_delete")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  role LocalRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu LocalMasterMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, menuId])
+  @@map("local_role_permissions")
+}
+
+model SystemLog {
+  id              Int      @id @default(autoincrement())
+  uuid            String   @unique @db.VarChar(36)
+  logEntity       String   @map("log_entity") @db.VarChar(50)
+  entityId        String   @map("entity_id") @db.VarChar(100)
+  hospitalCode    String?  @map("hospital_code") @db.VarChar(50)
+  actionType      String   @map("action_type") @db.VarChar(50)
+  actorType       String   @map("actor_type") @db.VarChar(20)
+  actorIdentifier String?  @map("actor_identifier") @db.VarChar(150)
+  payloadBefore   Json?    @map("payload_before")
+  payloadAfter    Json?    @map("payload_after")
+  message         String?  @db.Text
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([logEntity, entityId])
+  @@index([hospitalCode])
+  @@index([actionType])
+  @@index([createdAt])
+  @@map("system_logs")
+}

@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+generated/prisma/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs & OS
+*.log
+logs/
+.DS_Store
+Thumbs.db
+.temp/
+.tmp/
+
+# Local duplicate agent & internal planning/AI tool configs
+/rs-sync-agent2/
+/plan/
+/PRD Central Menu Sync.md
+.agents/
+.claude/
+.windsurf/
+skills-lock.json
+AGENTS.md

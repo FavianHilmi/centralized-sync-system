@@ -1,0 +1,196 @@
+// CATATAN KONVENSI WAKTU:
+//   Semua kolom waktu di database ini berisi **UTC** (naive, tanpa zona).
+//   - Kolom yang diisi aplikasi  -> new Date() (UTC) ✓
+//   - Kolom dengan @default(now()) -> Prisma menghitungnya di sisi client (UTC) ✓
+//   - Raw SQL WAJIB: (now() AT TIME ZONE 'UTC') -- now() polos ikut TimeZone session DB!
+//   - TimeZone session DB sudah diset UTC (ALTER DATABASE ... SET timezone TO 'UTC')
+//     untuk central_sync_db, rs001_local_db, dan rs002_local_db.
+//   - Tampilan ke user dikonversi ke waktu lokal HANYA di frontend.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// NOTE: tabel local_* TIDAK ada di schema central ini.
+// Tempatkan di schema/Prisma client terpisah untuk agent RS.
+
+model User {
+  id             Int       @id @default(autoincrement())
+  uuid           String    @unique @db.VarChar(36)
+  name           String    @db.VarChar(150)
+  email          String    @unique @db.VarChar(150)
+  password       String    @db.VarChar(255)
+  role           String    @default("OPERATOR") @db.VarChar(20)
+  sessionVersion Int       @default(0) @map("session_version")
+  lastLoginAt    DateTime? @map("last_login_at")
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  menus       MasterMenu[]
+  presets     MenuPreset[]
+  batches     SyncBatch[]
+
+  @@map("users")
+}
+
+model MasterMenu {
+  id        Int       @id @default(autoincrement())
+  uuid      String    @unique @db.VarChar(36)
+  menuCode  String    @unique @map("menu_code") @db.VarChar(50)
+  name      String    @db.VarChar(150)
+  path      String?   @db.VarChar(150)
+  icon      String?   @db.VarChar(50)
+  // Soft delete: null = aktif, terisi = menu dihapus (bisa diaktifkan kembali)
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.VarChar(36)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  creator     User?            @relation(fields: [createdBy], references: [uuid])
+  presetItems PresetMenuItem[]
+  batchItems  BatchMenuItem[]
+
+  @@map("master_menus")
+}
+
+model Hospital {
+  id               Int       @id @default(autoincrement())
+  uuid             String    @unique @db.VarChar(36)
+  hospitalCode     String    @unique @map("hospital_code") @db.VarChar(50)
+  hospitalName     String    @map("hospital_name") @db.VarChar(150)
+  region           String?   @db.VarChar(100)
+  appVersion       String    @map("app_version") @db.VarChar(50)
+  agentApiUrl      String    @map("agent_api_url") @db.VarChar(255)
+  apiKeyEncrypted  String    @map("api_key_encrypted") @db.VarChar(255)
+  connectionStatus String    @default("UNKNOWN") @map("connection_status") @db.VarChar(20)
+  lastHeartbeatAt  DateTime? @map("last_heartbeat_at")
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  syncJobs SyncJob[]
+
+  @@map("hospitals")
+}
+
+model MenuPreset {
+  id              Int       @id @default(autoincrement())
+  uuid            String    @unique @db.VarChar(36)
+  presetName      String    @map("preset_name") @db.VarChar(150)
+  version         String    @default("1.0.0") @db.VarChar(20)
+  description     String?   @db.VarChar(255)
+  basedOnPresetId Int?      @map("based_on_preset_id")
+  isActive        Boolean   @default(true) @map("is_active")
+  createdBy       String?   @map("created_by") @db.VarChar(36)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  basedOn  MenuPreset?      @relation("PresetLineage", fields: [basedOnPresetId], references: [id])
+  clones   MenuPreset[]     @relation("PresetLineage")
+  creator  User?            @relation(fields: [createdBy], references: [uuid])
+  items    PresetMenuItem[]
+  batches  SyncBatch[]
+
+  @@map("menu_presets")
+}
+
+model PresetMenuItem {
+  presetId   Int     @map("preset_id")
+  menuId     Int     @map("menu_id")
+  name       String  @default("") @db.VarChar(150)
+  path       String? @db.VarChar(150)
+  icon       String? @db.VarChar(50)
+  parentCode String? @map("parent_code") @db.VarChar(50)
+  orderIndex Int     @default(0) @map("order_index")
+
+  preset MenuPreset @relation(fields: [presetId], references: [id], onDelete: Cascade)
+  menu   MasterMenu @relation(fields: [menuId], references: [id])
+
+  @@id([presetId, menuId])
+  @@map("preset_menu_items")
+}
+
+model SyncBatch {
+  id            Int      @id @default(autoincrement())
+  uuid          String   @unique @db.VarChar(36)
+  batchCode     String   @unique @map("batch_code") @db.VarChar(100)
+  presetId      Int?     @map("preset_id")
+  versionTag    String   @map("version_tag") @db.VarChar(50)
+  targetVerNum  Int      @map("target_ver_num")
+  minAppVersion String   @default("v1.0.0") @map("min_app_version") @db.VarChar(50)
+  menuScope     String   @map("menu_scope") @db.VarChar(20)
+  hospitalScope String   @map("hospital_scope") @db.VarChar(20)
+  payloadJson   Json     @map("payload_json")
+  createdBy     String?  @map("created_by") @db.VarChar(36)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  preset  MenuPreset?     @relation(fields: [presetId], references: [id])
+  creator User?           @relation(fields: [createdBy], references: [uuid])
+  items   BatchMenuItem[]
+  jobs    SyncJob[]
+
+  @@map("sync_batches")
+}
+
+model BatchMenuItem {
+  batchId      Int    @map("batch_id")
+  menuId       Int    @map("menu_id")
+  actionType   String @default("UPSERT") @map("action_type") @db.VarChar(20)
+  versionPatch String @default("v1.0.0") @map("version_patch") @db.VarChar(20)
+
+  batch SyncBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  menu  MasterMenu @relation(fields: [menuId], references: [id])
+
+  @@id([batchId, menuId])
+  @@map("batch_menu_items")
+}
+
+model SyncJob {
+  id             Int       @id @default(autoincrement())
+  uuid           String    @unique @db.VarChar(36)
+  batchId        Int       @map("batch_id")
+  hospitalId     Int       @map("hospital_id")
+  status         String    @default("PENDING") @db.VarChar(20)
+  retryCount     Int       @default(0) @map("retry_count")
+  nextRetryAt    DateTime? @map("next_retry_at")
+  lastHttpStatus Int?      @map("last_http_status")
+  errorMessage   String?   @map("error_message") @db.Text
+  lockedAt       DateTime? @map("locked_at")
+  dispatchedAt   DateTime? @map("dispatched_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  batch    SyncBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  hospital Hospital  @relation(fields: [hospitalId], references: [id])
+
+  @@unique([batchId, hospitalId])
+  @@index([status, nextRetryAt])
+  @@map("sync_jobs")
+}
+
+model SystemLog {
+  id              Int      @id @default(autoincrement())
+  uuid            String   @unique @db.VarChar(36)
+  logEntity       String   @map("log_entity") @db.VarChar(50)
+  entityId        String   @map("entity_id") @db.VarChar(100)
+  hospitalCode    String?  @map("hospital_code") @db.VarChar(50)
+  actionType      String   @map("action_type") @db.VarChar(50)
+  actorType       String   @map("actor_type") @db.VarChar(20)
+  actorIdentifier String?  @map("actor_identifier") @db.VarChar(150)
+  payloadBefore   Json?    @map("payload_before")
+  payloadAfter    Json?    @map("payload_after")
+  message         String?  @db.Text
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([logEntity, entityId])
+  @@index([hospitalCode])
+  @@index([actionType])
+  @@index([createdAt])
+  @@map("system_logs")
+}
